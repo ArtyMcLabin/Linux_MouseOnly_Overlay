@@ -27,9 +27,9 @@ DEFAULT_CONFIG = {
     "opacity": 0.92,
     "position": {"x": 100, "y": 100},
     "buttons": [
-        {"label": "✕", "keys": "alt+F4"},      # Kill/Close
-        {"label": "⏯", "keys": "space"},       # Play/Pause
-        {"label": "⛶", "keys": "F11"},         # Fullscreen
+        {"label": "⏯", "keys": "space"},       # Play/Pause (left)
+        {"label": "✕", "keys": "alt+F4"},      # Kill/Close (center)
+        {"label": "⛶", "keys": "F11"},         # Fullscreen (right)
     ]
 }
 
