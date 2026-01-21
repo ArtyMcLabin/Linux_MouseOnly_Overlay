@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Build
+dist/
+build/
+*.o
+*.exe
+
+# IDE
+.idea/
+*.sublime-workspace
+
+# Env
+.env
+.env.local
+
+# System
+.DS_Store
+Thumbs.db
+
+# Windows reserved
+nul
+NUL
+
+# Claude temp
+tmpclaude-*
