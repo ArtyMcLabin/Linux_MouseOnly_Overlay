@@ -15,7 +15,7 @@ from pynput import mouse
 import subprocess
 import json
 import os
-import threading
+import re
 
 # --- Configuration ---
 CONFIG_DIR = os.path.expanduser("~/.config/tv-overlay")
@@ -100,6 +100,56 @@ class Config:
             json.dump(config, f, indent=2)
 
 
+def x11_output(*command):
+    result = subprocess.run(command, capture_output=True, text=True, timeout=1)
+    return result.stdout if result.returncode == 0 else ""
+
+
+def stremio_windows():
+    """Return Stremio window IDs, with eligible windows in stacking order."""
+    windows = {}
+    for line in x11_output("wmctrl", "-lx").splitlines():
+        fields = line.split(maxsplit=4)
+        if len(fields) >= 3 and fields[2].lower() == "stremio.stremio":
+            windows[int(fields[0], 16)] = fields[1]
+    if not windows:
+        return windows, []
+
+    root = x11_output("xprop", "-root", "_NET_CURRENT_DESKTOP", "_NET_CLIENT_LIST_STACKING")
+    desktop = re.search(r"^_NET_CURRENT_DESKTOP\(CARDINAL\) = (\d+)$", root, re.MULTILINE)
+    stacking = next((line for line in root.splitlines()
+                     if line.startswith("_NET_CLIENT_LIST_STACKING(")), "")
+    if not desktop:
+        return windows, []
+    eligible = []
+    for value in re.findall(r"0x[0-9a-fA-F]+", stacking):
+        window = int(value, 16)
+        if windows.get(window) not in (desktop[1], "-1"):
+            continue
+        state = x11_output("xprop", "-id", value, "WM_STATE", "_NET_WM_STATE")
+        if "window state: Normal" in state and "_NET_WM_STATE_HIDDEN" not in state:
+            eligible.append(window)
+    return windows, eligible
+
+
+def send_shortcut(keys):
+    active = x11_output("xdotool", "getactivewindow").strip()
+    target = int(active) if active else None
+    stremio, eligible = stremio_windows()
+    if eligible:
+        target = target if target in eligible else eligible[-1]
+        if keys.lower() in {"space", "xf86audioplay", "xf86audiopause"}:
+            keys = "space"
+    elif target is None or target in stremio:
+        return
+
+    command = ["xdotool"]
+    if str(target) != active:
+        command.extend(["windowactivate", "--sync", str(target)])
+    command.extend(["key", "--clearmodifiers", keys])
+    subprocess.run(command, capture_output=True, check=True, timeout=2)
+
+
 class MouseMonitor:
     """Efficient mouse movement detection using pynput"""
 
@@ -140,6 +190,8 @@ class TVOverlay(Gtk.Window):
         self.set_skip_pager_hint(True)
         self.set_type_hint(Gdk.WindowTypeHint.UTILITY)
         self.set_resizable(False)
+        self.set_accept_focus(False)
+        self.set_focus_on_map(False)
 
         # Enable RGBA
         screen = self.get_screen()
@@ -157,7 +209,6 @@ class TVOverlay(Gtk.Window):
 
         # State
         self.hide_timer = None
-        self.target_window_id = None  # Window to send keystrokes to
 
         # Build UI
         self._build_ui()
@@ -220,36 +271,14 @@ class TVOverlay(Gtk.Window):
         click_delay = self.config.get("hide_delay_click_ms", 5000)
         self._reset_hide_timer(click_delay)
 
-        # Activate target window and send keystroke
-        if self.target_window_id:
-            # Activate window (give it focus), then send key
-            subprocess.Popen(
-                ["xdotool", "windowactivate", "--sync", self.target_window_id,
-                 "key", "--clearmodifiers", keys],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
-            )
-        else:
-            # Fallback: send to active window
-            subprocess.Popen(
-                ["xdotool", "key", "--clearmodifiers", keys],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
-            )
+        try:
+            send_shortcut(keys)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"Could not send overlay shortcut: {error}")
 
     def _on_mouse_move(self):
         """Show overlay and reset hide timer"""
         if not self.get_visible():
-            # Capture the currently active window BEFORE showing overlay
-            try:
-                result = subprocess.run(
-                    ["xdotool", "getactivewindow"],
-                    capture_output=True, text=True, timeout=1
-                )
-                if result.returncode == 0:
-                    self.target_window_id = result.stdout.strip()
-            except:
-                pass
             self.show_all()
 
         move_delay = self.config.get("hide_delay_ms", 2000)
