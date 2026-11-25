@@ -132,7 +132,7 @@ def stremio_windows():
     return windows, eligible
 
 
-def send_shortcut(keys):
+def send_shortcut(keys, *, stremio_only=False):
     active = x11_output("xdotool", "getactivewindow").strip()
     target = int(active) if active else None
     stremio, eligible = stremio_windows()
@@ -140,14 +140,15 @@ def send_shortcut(keys):
         target = target if target in eligible else eligible[-1]
         if keys.lower() in {"space", "xf86audioplay", "xf86audiopause"}:
             keys = "space"
-    elif target is None or target in stremio:
-        return
+    elif stremio_only or target is None or target in stremio:
+        return False
 
     command = ["xdotool"]
     if str(target) != active:
         command.extend(["windowactivate", "--sync", str(target)])
     command.extend(["key", "--clearmodifiers", keys])
     subprocess.run(command, capture_output=True, check=True, timeout=2)
+    return True
 
 
 class MouseMonitor:
