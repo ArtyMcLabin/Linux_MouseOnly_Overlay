@@ -21,6 +21,41 @@ APPS = {
 }
 
 
+# THE PHONE REMOTE'S ACTIONS (personal-CRM thread b3bb1cea, 2026-11-29): the CRM /tv page sends
+# one of these fixed names - never an argument, never text. Every value below is a constant.
+VOLUME = {"volume-up": "+5%", "volume-down": "-5%"}
+KEYS = {
+    "key-up": "Up", "key-down": "Down", "key-left": "Left", "key-right": "Right",
+    "key-enter": "Return", "key-escape": "Escape", "key-backspace": "BackSpace",
+    "key-space": "space", "key-tab": "Tab",
+}
+MOUSE_STEP, MOUSE_FAR = 60, 300
+MOUSE_MOVES = {
+    "mouse-up": (0, -MOUSE_STEP), "mouse-down": (0, MOUSE_STEP),
+    "mouse-left": (-MOUSE_STEP, 0), "mouse-right": (MOUSE_STEP, 0),
+    "mouse-up-far": (0, -MOUSE_FAR), "mouse-down-far": (0, MOUSE_FAR),
+    "mouse-left-far": (-MOUSE_FAR, 0), "mouse-right-far": (MOUSE_FAR, 0),
+}
+MOUSE_BUTTONS = {
+    "click": ("click", "1"),
+    "right-click": ("click", "3"),
+    "double-click": ("click", "--repeat", "2", "1"),
+    "scroll-up": ("click", "--repeat", "3", "4"),
+    "scroll-down": ("click", "--repeat", "3", "5"),
+}
+# Every call is logged on the TV - the evidence that a remote press arrived.
+COMMAND_LOG = Path.home() / ".cache/minttv-command.log"
+
+
+def log_call(action, outcome):
+    try:
+        COMMAND_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(COMMAND_LOG, "a", encoding="utf-8") as log:
+            log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {action[:40]!r} {outcome}\n")
+    except OSError:
+        pass
+
+
 class PlaybackStateUnavailable(RuntimeError):
     pass
 
@@ -120,6 +155,18 @@ def main(action):
         run("systemctl", "--user", "is-active", "urserver.service")
     elif action in {"mute", "unmute"}:
         run("pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if action == "mute" else "0")
+    elif action == "exit-fullscreen":
+        active = run("xdotool", "getactivewindow")
+        run("wmctrl", "-ir", hex(int(active)), "-b", "remove,fullscreen")
+    elif action in VOLUME:
+        run("pactl", "set-sink-volume", "@DEFAULT_SINK@", VOLUME[action])
+    elif action in KEYS:
+        run("xdotool", "key", "--clearmodifiers", KEYS[action])
+    elif action in MOUSE_MOVES:
+        dx, dy = MOUSE_MOVES[action]
+        run("xdotool", "mousemove_relative", "--", str(dx), str(dy))
+    elif action in MOUSE_BUTTONS:
+        run("xdotool", *MOUSE_BUTTONS[action])
     elif action == "status":
         run("xdotool", "getactivewindow")
     else:
@@ -130,13 +177,17 @@ def main(action):
 
 
 if __name__ == "__main__":
+    requested = os.environ.get("SSH_ORIGINAL_COMMAND", "")
     try:
-        result = main(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+        result = main(requested)
     except PlaybackStateUnavailable as error:
+        log_call(requested, f"exit 3: {error}")
         print(error, file=sys.stderr)
         sys.exit(3)
     except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as error:
+        log_call(requested, f"exit 1: {error}")
         print(error, file=sys.stderr)
         sys.exit(1)
+    log_call(requested, f"ok (exit {result or 0})")
     print("ok")
     sys.exit(result or 0)
