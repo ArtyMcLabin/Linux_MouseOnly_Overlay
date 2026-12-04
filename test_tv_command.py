@@ -48,8 +48,31 @@ class RemoteActions(unittest.TestCase):
 
     def test_mouse(self):
         self.assertEqual(self.call("mouse-left-far"), [("xdotool", "mousemove_relative", "--", "-300", "0")])
-        self.rec.calls.clear()
-        self.assertEqual(self.call("double-click"), [("xdotool", "click", "--repeat", "2", "1")])
+
+    def test_aimed_clicks_land_on_spot_then_restore_cursor(self):
+        replies = {"getdisplaygeometry": "1920 1080", "getmouselocation": "X=100 Y=200 SCREEN=0 WINDOW=5"}
+
+        def fake(*args):
+            self.rec.calls.append(args)
+            return replies.get(args[1], "")
+        tv.run = fake
+        real_sleep = tv.time.sleep
+        tv.time.sleep = lambda s: self.rec.calls.append(("sleep", s))
+        try:
+            double = ("xdotool", "click", "--repeat", "2", "1")
+            home = ("xdotool", "mousemove", "100", "200")
+            acts = lambda: [c for c in self.rec.calls if c[0] == "sleep" or c[1] in ("mousemove", "click")]
+
+            self.call("double-click")
+            self.assertEqual(acts(), [("xdotool", "mousemove", "960", "540"), double, home])
+            self.rec.calls.clear()
+            self.call("double-double-click")
+            self.assertEqual(acts(), [("xdotool", "mousemove", "960", "540"), double, ("sleep", 0.4), double, home])
+            self.rec.calls.clear()
+            self.call("skip-intro")
+            self.assertEqual(acts(), [("xdotool", "mousemove", "1776", "962"), ("xdotool", "click", "1"), home])
+        finally:
+            tv.time.sleep = real_sleep
 
     def test_exit_fullscreen(self):
         calls = self.call("exit-fullscreen")

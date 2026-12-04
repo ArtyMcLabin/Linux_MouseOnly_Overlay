@@ -39,10 +39,38 @@ MOUSE_MOVES = {
 MOUSE_BUTTONS = {
     "click": ("click", "1"),
     "right-click": ("click", "3"),
-    "double-click": ("click", "--repeat", "2", "1"),
     "scroll-up": ("click", "--repeat", "3", "4"),
     "scroll-down": ("click", "--repeat", "3", "5"),
 }
+# AIMED CLICKS (personal-CRM thread d3bdbed6, Arty 2026-12-05): the click lands on a fixed spot of the
+# screen, then the cursor goes back where it was, so a press never moves his pointer. Spots are
+# fractions of the screen. skip-intro = where he parked the cursor on Stremio's "Skip intro" button
+# (1776,962 on 1920x1080). double-double-click = two double-clicks 0.4 s apart.
+SCREEN_CENTER = (0.5, 0.5)
+SKIP_INTRO_SPOT = (1776 / 1920, 962 / 1080)
+DOUBLE = ("click", "--repeat", "2", "1")
+AIMED_CLICKS = {
+    "skip-intro": (SKIP_INTRO_SPOT, (("click", "1"),)),
+    "double-click": (SCREEN_CENTER, (DOUBLE,)),
+    "double-double-click": (SCREEN_CENTER, (DOUBLE, DOUBLE)),
+}
+AIMED_GAP_S = 0.4
+
+
+def aimed_click(spot, clicks):
+    width, height = (int(v) for v in run("xdotool", "getdisplaygeometry").split())
+    before = dict(kv.split("=", 1) for kv in run("xdotool", "getmouselocation", "--shell").split() if "=" in kv)
+    run("xdotool", "mousemove", str(round(width * spot[0])), str(round(height * spot[1])))
+    try:
+        for i, click in enumerate(clicks):
+            if i:
+                time.sleep(AIMED_GAP_S)
+            run("xdotool", *click)
+    finally:
+        if "X" in before and "Y" in before:
+            run("xdotool", "mousemove", before["X"], before["Y"])
+
+
 # Every call is logged on the TV - the evidence that a remote press arrived.
 COMMAND_LOG = Path.home() / ".cache/minttv-command.log"
 
@@ -165,6 +193,8 @@ def main(action):
     elif action in MOUSE_MOVES:
         dx, dy = MOUSE_MOVES[action]
         run("xdotool", "mousemove_relative", "--", str(dx), str(dy))
+    elif action in AIMED_CLICKS:
+        aimed_click(*AIMED_CLICKS[action])
     elif action in MOUSE_BUTTONS:
         run("xdotool", *MOUSE_BUTTONS[action])
     elif action == "status":
