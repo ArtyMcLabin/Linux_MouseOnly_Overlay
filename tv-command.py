@@ -140,12 +140,12 @@ def playback(action):
             continue
         path = "/org/mpris/MediaPlayer2"
         interface = "org.mpris.MediaPlayer2.Player"
+        state = lambda: shlex.split(run("busctl", "--user", "get-property", service, path,
+                                        interface, "PlaybackStatus"))[-1]
         if stremio:
             if service.split(".")[3].lower() != "stremio":
                 continue
-            status = shlex.split(run("busctl", "--user", "get-property", service, path,
-                                     interface, "PlaybackStatus"))[-1]
-            if (action == "play") != (status == "Playing"):
+            if (action == "play") != (state() == "Playing"):
                 if not overlay["send_shortcut"]("space", stremio_only=True):
                     raise RuntimeError("Stremio is no longer eligible")
         else:
@@ -153,6 +153,13 @@ def playback(action):
             if pid != window_pid:
                 continue
             run("busctl", "--user", "call", service, path, interface, action.capitalize())
+        # Report the REAL state after the press (personal-CRM feedback 16655d5b): the voice agent
+        # says "now playing" / "now paused" instead of asking him which one it became.
+        time.sleep(0.6)
+        try:
+            print(f"state: {state()}")
+        except (OSError, subprocess.SubprocessError, IndexError):
+            pass
         return
     if stremio:
         # This Stremio build does not publish playback state. The requested
