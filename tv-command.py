@@ -45,9 +45,10 @@ MOUSE_BUTTONS = {
 # AIMED CLICKS (personal-CRM thread d3bdbed6, Arty 2026-12-05): the click lands on a fixed spot of the
 # screen, then the cursor goes back where it was, so a press never moves his pointer. Spots are
 # fractions of the screen. skip-intro = where he parked the cursor on Stremio's "Skip intro" button
-# (1776,962 on 1920x1080). double-double-click = two double-clicks 0.4 s apart.
+# (1776,962 on 1920x1080), then per his note 9f2416ec 30 px lower and half the distance to the right
+# edge: 1848,992. double-double-click = two double-clicks 0.4 s apart.
 SCREEN_CENTER = (0.5, 0.5)
-SKIP_INTRO_SPOT = (1776 / 1920, 962 / 1080)
+SKIP_INTRO_SPOT = (1848 / 1920, 992 / 1080)
 DOUBLE = ("click", "--repeat", "2", "1")
 AIMED_CLICKS = {
     "skip-intro": (SKIP_INTRO_SPOT, (("click", "1"),)),

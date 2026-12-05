@@ -70,7 +70,7 @@ class RemoteActions(unittest.TestCase):
             self.assertEqual(acts(), [("xdotool", "mousemove", "960", "540"), double, ("sleep", 0.4), double, home])
             self.rec.calls.clear()
             self.call("skip-intro")
-            self.assertEqual(acts(), [("xdotool", "mousemove", "1776", "962"), ("xdotool", "click", "1"), home])
+            self.assertEqual(acts(), [("xdotool", "mousemove", "1848", "992"), ("xdotool", "click", "1"), home])
         finally:
             tv.time.sleep = real_sleep
 
