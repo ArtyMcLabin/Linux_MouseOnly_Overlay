@@ -3,11 +3,14 @@
 
 import os
 from pathlib import Path
+import re
 import runpy
 import shlex
 import subprocess
 import sys
 import time
+import unicodedata
+from urllib.parse import quote, quote_plus, unquote
 
 
 def run(*args):
@@ -28,6 +31,8 @@ KEYS = {
     "key-up": "Up", "key-down": "Down", "key-left": "Left", "key-right": "Right",
     "key-enter": "Return", "key-escape": "Escape", "key-backspace": "BackSpace",
     "key-space": "space", "key-tab": "Tab",
+    # Browser tabs (personal-CRM thread 0f756720, Arty 2026-12-06): close tab, next tab, previous tab.
+    "key-close-tab": "ctrl+w", "key-next-tab": "ctrl+Page_Down", "key-prev-tab": "ctrl+Page_Up",
 }
 MOUSE_STEP, MOUSE_FAR = 60, 300
 MOUSE_MOVES = {
@@ -47,11 +52,15 @@ MOUSE_BUTTONS = {
 # fractions of the screen. skip-intro = where he parked the cursor on Stremio's "Skip intro" button
 # (1776,962 on 1920x1080), then per his note 9f2416ec 30 px lower and half the distance to the right
 # edge: 1848,992. double-double-click = two double-clicks 0.4 s apart.
+# skip-intro-low = the page's LONG PRESS on Skip intro (thread 61c43180, Arty 2026-12-06): same click,
+# distance to the bottom edge halved (88 px -> 44 px), x unchanged - for players whose button sits lower.
 SCREEN_CENTER = (0.5, 0.5)
 SKIP_INTRO_SPOT = (1848 / 1920, 992 / 1080)
+SKIP_INTRO_LOW_SPOT = (SKIP_INTRO_SPOT[0], 1 - (1 - SKIP_INTRO_SPOT[1]) / 2)
 DOUBLE = ("click", "--repeat", "2", "1")
 AIMED_CLICKS = {
     "skip-intro": (SKIP_INTRO_SPOT, (("click", "1"),)),
+    "skip-intro-low": (SKIP_INTRO_LOW_SPOT, (("click", "1"),)),
     "double-click": (SCREEN_CENTER, (DOUBLE,)),
     "double-double-click": (SCREEN_CENTER, (DOUBLE, DOUBLE)),
 }
@@ -170,12 +179,142 @@ def playback(action):
     raise PlaybackStateUnavailable("The active player does not report playback state. Use toggle playback.")
 
 
+# AGENTIC SEARCH (personal-CRM thread 6446f671, Arty 2026-12-05): the ONLY free text that reaches the
+# TV. It arrives as ONE percent-encoded token after the action name ("chrome-search weather%20Tbilisi"),
+# is decoded here and used only as DATA: inside a URL this file builds (fixed scheme + host), or as one
+# argv element of the YouTube helper. Never a shell, never an option, never a URL of the caller's.
+SEARCH_ACTIONS = {"youtube-search-play", "stremio-search", "chrome-search"}
+QUERY_TOKEN = re.compile(r"(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2}){1,1800}")
+MAX_QUERY = 200
+AGENT_PY = Path.home() / ".local/share/minttv-agent/venv/bin/python"
+AGENT = Path.home() / ".local/share/minttv-agent/tv-agent.py"
+SCREEN_UNREACHABLE = 5
+
+
+def parse_query(token):
+    """The search words from the percent-encoded token, or RuntimeError. Pure."""
+    if len(token or "") > 1800 or not QUERY_TOKEN.fullmatch(token or ""):
+        raise RuntimeError("Bad search text")
+    try:
+        words = unquote(token, errors="strict")
+    except UnicodeDecodeError:
+        raise RuntimeError("Bad search text") from None
+    words = " ".join(words.split())
+    if not words or len(words) > MAX_QUERY or any(unicodedata.category(c)[0] == "C" for c in words):
+        raise RuntimeError("Bad search text")
+    return words
+
+
+def chrome_search_url(words):
+    return "https://www.google.com/search?q=" + quote_plus(words)
+
+
+def youtube_results_url(words):
+    return "https://www.youtube.com/results?search_query=" + quote_plus(words)
+
+
+def stremio_search_url(words):
+    return "stremio:///search?search=" + quote(words, safe="")
+
+
+def active_title():
+    try:
+        return run("xdotool", "getactivewindow", "getwindowname")
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def open_in_chrome(url, expect):
+    """Open url as a tab in the running Chrome, then read back the title Chrome shows."""
+    with open(Path.home() / ".cache/minttv-app.log", "ab") as log:
+        subprocess.Popen(["google-chrome", url], stdin=subprocess.DEVNULL, stdout=log,
+                         stderr=log, start_new_session=True)
+    title = ""
+    for _ in range(40):
+        time.sleep(0.25)
+        title = active_title()
+        if expect(title):
+            break
+    else:
+        windows = app_windows("chrome")
+        if windows:
+            run("wmctrl", "-ia", windows[0])
+            title = active_title()
+    return title.removesuffix(" - Google Chrome")
+
+
+def youtube_app_active():
+    try:
+        active = int(run("xdotool", "getactivewindow"))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return any(int(w, 16) == active for w in app_windows("youtube"))
+
+
+def youtube_control(verb):
+    """play / pause / next / previous on the YouTube TV app (it publishes no media-player state),
+    through the same Lounge route as the search; prints its 'result:' line."""
+    try:
+        done = subprocess.run([str(AGENT_PY), str(AGENT), "youtube-control", verb],
+                              capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f"YouTube helper failed: {error}") from None
+    print(next((l for l in done.stdout.splitlines() if l.startswith("result: ")), "result: The YouTube helper gave no answer."))
+    return 0 if done.returncode == 0 else 2
+
+
+def search(action, words):
+    """Run one search action; prints the 'result:' line the PC reports to the voice agent."""
+    if action == "chrome-search":
+        shown = open_in_chrome(chrome_search_url(words), lambda t: words.casefold() in t.casefold())
+        print(f'result: Chrome shows "{shown}".')
+        return 0 if words.casefold() in shown.casefold() else 2
+
+    if action == "stremio-search":
+        with open(Path.home() / ".cache/minttv-app.log", "ab") as log:
+            subprocess.Popen(["flatpak", "run", "com.stremio.Stremio", stremio_search_url(words)],
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        for _ in range(60):
+            time.sleep(0.25)
+            if app_windows("stremio"):
+                break
+        app_action("open", "stremio")  # raises when no window came up
+        print(f'result: Stremio is open on its search for "{words}".')
+        return 0
+
+    # youtube-search-play: the YouTube TV app plays the top hit (Lounge, the phone-casting route).
+    app_action("open", "youtube")
+    try:
+        done = subprocess.run([str(AGENT_PY), str(AGENT), "youtube-play", words],
+                              capture_output=True, text=True, timeout=45)
+        line = next((l for l in done.stdout.splitlines() if l.startswith("result: ")), "")
+        code = done.returncode
+    except (OSError, subprocess.SubprocessError) as error:
+        line, code = f"result: YouTube helper failed: {error}", SCREEN_UNREACHABLE
+    if code == SCREEN_UNREACHABLE:
+        # Fallback: the YouTube app did not answer, so show the same search on YouTube in Chrome.
+        shown = open_in_chrome(youtube_results_url(words), lambda t: "YouTube" in t)
+        print(f'result: The YouTube app did not answer, so Chrome shows the YouTube search: "{shown}".')
+        return 0 if "YouTube" in shown else 2
+    print(line or "result: The YouTube helper gave no answer.")
+    return 0 if code == 0 else 2
+
+
 def main(action):
     os.environ["DISPLAY"] = ":0"
     os.environ["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
     os.environ["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={os.environ['XDG_RUNTIME_DIR']}/bus"
+    name, _, token = action.partition(" ")
+    if name in SEARCH_ACTIONS:
+        return search(name, parse_query(token))
     if action in {"play", "pause", "toggle-playback"}:
+        if action != "toggle-playback" and youtube_app_active():
+            return youtube_control(action)
         return playback(action)
+    if action in {"next", "previous"}:
+        if not youtube_app_active():
+            raise RuntimeError("Next / previous works on the YouTube app only")
+        return youtube_control(action)
     elif action == "fullscreen":
         active = run("xdotool", "getactivewindow")
         run("wmctrl", "-ir", hex(int(active)), "-b", "add,fullscreen")
