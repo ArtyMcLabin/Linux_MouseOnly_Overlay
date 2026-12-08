@@ -52,15 +52,16 @@ MOUSE_BUTTONS = {
 # fractions of the screen. skip-intro = where he parked the cursor on Stremio's "Skip intro" button
 # (1776,962 on 1920x1080), then per his note 9f2416ec 30 px lower and half the distance to the right
 # edge: 1848,992. double-double-click = two double-clicks 0.4 s apart.
-# skip-intro-low = the page's LONG PRESS on Skip intro (thread 61c43180, Arty 2026-12-06): same click,
-# distance to the bottom edge halved (88 px -> 44 px), x unchanged - for players whose button sits lower.
+# Skip intro presets shift the default y coordinate by 44 px up or down at 1080p.
 SCREEN_CENTER = (0.5, 0.5)
 SKIP_INTRO_SPOT = (1848 / 1920, 992 / 1080)
 SKIP_INTRO_LOW_SPOT = (SKIP_INTRO_SPOT[0], 1 - (1 - SKIP_INTRO_SPOT[1]) / 2)
-DOUBLE = ("click", "--repeat", "2", "1")
+SKIP_INTRO_HIGH_SPOT = (SKIP_INTRO_SPOT[0], 2 * SKIP_INTRO_SPOT[1] - SKIP_INTRO_LOW_SPOT[1])
+DOUBLE = ("click", "--repeat", "2", "--delay", "80", "1")
 AIMED_CLICKS = {
     "skip-intro": (SKIP_INTRO_SPOT, (("click", "1"),)),
     "skip-intro-low": (SKIP_INTRO_LOW_SPOT, (("click", "1"),)),
+    "skip-intro-high": (SKIP_INTRO_HIGH_SPOT, (("click", "1"),)),
     "double-click": (SCREEN_CENTER, (DOUBLE,)),
     "double-double-click": (SCREEN_CENTER, (DOUBLE, DOUBLE)),
 }

@@ -66,7 +66,7 @@ class RemoteActions(unittest.TestCase):
         real_sleep = tv.time.sleep
         tv.time.sleep = lambda s: self.rec.calls.append(("sleep", s))
         try:
-            double = ("xdotool", "click", "--repeat", "2", "1")
+            double = ("xdotool", "click", "--repeat", "2", "--delay", "80", "1")
             home = ("xdotool", "mousemove", "100", "200")
             acts = lambda: [c for c in self.rec.calls if c[0] == "sleep" or c[1] in ("mousemove", "click")]
 
@@ -82,6 +82,9 @@ class RemoteActions(unittest.TestCase):
             self.rec.calls.clear()
             self.call("skip-intro-low")
             self.assertEqual(acts(), [("xdotool", "mousemove", "1848", "1036"), ("xdotool", "click", "1"), home])
+            self.rec.calls.clear()
+            self.call("skip-intro-high")
+            self.assertEqual(acts(), [("xdotool", "mousemove", "1848", "948"), ("xdotool", "click", "1"), home])
         finally:
             tv.time.sleep = real_sleep
 
