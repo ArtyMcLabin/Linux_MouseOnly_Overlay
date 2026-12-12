@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=TV panel below fullscreen
+Comment=Keeps the Xfce panel under fullscreen players (Linux_MouseOnly_Overlay tv-panel-below.py)
+Exec=python3 /home/televizia/tv-overlay-scratch/tv-panel-below.py
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
