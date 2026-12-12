@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Fixed MintTV actions for the PC's restricted SSH key."""
 
+import contextlib
+import io
+import json
 import os
 from pathlib import Path
 import re
@@ -135,8 +138,14 @@ def app_action(action, app):
     run("wmctrl", "-ia", windows[0])
 
 
+_OVERLAY = None
+
+
 def playback(action):
-    overlay = runpy.run_path(str(Path(__file__).with_name("tv-overlay.py")), run_name="minttv_overlay")
+    global _OVERLAY
+    if _OVERLAY is None:  # loaded once per process: a `serve` session keeps it (Gtk + pynput imports ~0.4 s)
+        _OVERLAY = runpy.run_path(str(Path(__file__).with_name("tv-overlay.py")), run_name="minttv_overlay")
+    overlay = _OVERLAY
     _, stremio = overlay["stremio_windows"]()
     if action == "toggle-playback":
         if not overlay["send_shortcut"]("space" if stremio else "XF86AudioPlay"):
@@ -353,6 +362,54 @@ def main(action):
             raise RuntimeError("Unknown TV action")
         app_action(verb, app)
 
+
+# ONE LONG-LIVED SESSION (personal-CRM feedback 0c50807b, remote latency): the PC's tray opens
+# `serve` once over the same restricted key and keeps it open; each press is then one stdin line
+# "<id> <action>" instead of a new SSH connection + a new Python process (saves ~0.5-1 s a press, more
+# when the PC is busy). Every line goes through main() - the SAME allow-list and log as a single call -
+# and is answered by one JSON line {"id", "exit", "out"}. `serve` itself is not an action main() runs.
+REQUEST_ID = re.compile(r"[0-9a-f-]{1,64}")
+
+
+def handle(request):
+    """Run one action exactly like a single SSH call; returns (exit code, what it printed)."""
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            result = main(request)
+    except PlaybackStateUnavailable as error:
+        log_call(request, f"exit 3: {error}")
+        return 3, buf.getvalue() + str(error)
+    except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as error:
+        log_call(request, f"exit 1: {error}")
+        return 1, buf.getvalue() + str(error)
+    log_call(request, f"ok (exit {result or 0}) [serve]")
+    return result or 0, buf.getvalue() + "ok"
+
+
+def serve():
+    # The protocol owns the real stdin / stdout; every child process gets /dev/null and stderr instead,
+    # so nothing an action starts can read a request line or write into the answers.
+    requests = os.fdopen(os.dup(0), "r", encoding="utf-8", errors="replace")
+    answers = os.fdopen(os.dup(1), "w", encoding="utf-8")
+    devnull = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(devnull, 0)
+    os.dup2(2, 1)
+    log_call("serve", "session opened")
+    for line in requests:
+        rid, _, request = line.strip().partition(" ")
+        if not REQUEST_ID.fullmatch(rid) or request.partition(" ")[0] == "serve":
+            code, out = 1, "Bad request line"
+        else:
+            code, out = handle(request)
+        answers.write(json.dumps({"id": rid, "exit": code, "out": out}) + "\n")
+        answers.flush()
+    log_call("serve", "session closed")
+
+
+if __name__ == "__main__" and os.environ.get("SSH_ORIGINAL_COMMAND", "") == "serve":
+    serve()
+    sys.exit(0)
 
 if __name__ == "__main__":
     requested = os.environ.get("SSH_ORIGINAL_COMMAND", "")

@@ -20,3 +20,9 @@ Actions: `play`, `pause`, `toggle-playback`, `fullscreen`, `exit-fullscreen`, `c
 ## TV audio watch (`tv-audio-watch.py`)
 
 When the TV plays sound for 10 s straight it prints `{"event": "screens-off"}`; it says so again only after 10 s of silence (personal-CRM feedback 1ef8f44e: Marta's laptop screens go black while the TV plays). "Sound" = any PipeWire/PulseAudio sink in state RUNNING (a playing player holds a running stream; paused or stopped ones drop it), watched event-driven through `pactl subscribe`, no polling. It only prints - the PC (bebo) starts it over its existing SSH key and relays the event to the laptop (PersonalAssistant-ClaudeCode `scripts/tv-audio-screen-off.py`); it runs only while that link is up. Deployed copy: `~/tv-overlay-scratch/tv-audio-watch.py` (copy by hand after a change; the PC's next reconnect picks it up). Tests: `python test_tv_audio_watch.py`.
+
+`serve` (personal-CRM feedback 0c50807b): the PC's tray opens ONE session with the action word `serve` and keeps it open; each press is then one stdin line `<id> <action>` answered by one JSON line `{"id", "exit", "out"}`. Every line runs through the same `main()` allow-list and log as a single call; `serve` itself is never an action. 3-100 ms a press on the open session vs 0.5-1.1 s for a new connection.
+
+## Panel under fullscreen (`tv-panel-below.py`)
+
+Keeps the Xfce panel below normal windows (`_NET_WM_STATE_BELOW`), so it never shows over a fullscreen player that lost focus for a moment; it still shows on the desktop and beside maximized windows (personal-CRM feedback 5eb0da0d). Re-applied on every focus / window-list change (`xprop -spy`, no polling); each fullscreen focus loss is logged with the window that took focus to `~/.cache/minttv-panel-below.log`. Autostart: `tv-panel-below.desktop` -> `~/.config/autostart/`.

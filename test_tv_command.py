@@ -136,5 +136,30 @@ class ParseQuery(unittest.TestCase):
         self.assertEqual(tv.SEARCH_ACTIONS, {"youtube-search-play", "stremio-search", "chrome-search"})
 
 
+class ServeSession(unittest.TestCase):
+    """`serve` (feedback 0c50807b): one SSH session, one stdin line per press, same allow-list."""
+
+    def setUp(self):
+        self.rec = Recorder()
+        tv.run = self.rec
+        tv.log_call = lambda *a: None
+
+    def test_allowed_action_runs_and_answers_ok(self):
+        code, out = tv.handle("click")
+        self.assertEqual(code, 0)
+        self.assertTrue(out.endswith("ok"))
+        self.assertIn(("xdotool", "click", "1"), self.rec.calls)
+
+    def test_unknown_or_injected_action_is_refused(self):
+        for bad in ("rm -rf ~", "click; reboot", "serve", "open-calculator"):
+            code, _ = tv.handle(bad)
+            self.assertEqual(code, 1, bad)
+        self.assertEqual(self.rec.calls, [])
+
+    def test_request_ids_are_plain(self):
+        self.assertTrue(tv.REQUEST_ID.fullmatch("3f2a-01"))
+        self.assertIsNone(tv.REQUEST_ID.fullmatch("1;ls"))
+
+
 if __name__ == "__main__":
     unittest.main()
