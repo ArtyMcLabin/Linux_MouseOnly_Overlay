@@ -310,6 +310,127 @@ def search(action, words):
     return 0 if code == 0 else 2
 
 
+# CLICK BY TEXT (personal-CRM threads 9395a72d + e2bf8a93, Arty 2026-12-12): "a custom option in the TV
+# remote to be able to type the word that I want clicked, and the system will trigger an OCR scan once and
+# see that word and click on it ... compatible with any language, but most importantly English and Russian"
+# + preset buttons whose ALIASES cover how different players name the same button ("skip intro" alias too).
+# ONE frame: grab the screen, OCR it (tesseract eng+rus), find the words, click the middle of them, put the
+# cursor back. The typed text is only ever COMPARED with what the screen shows - never typed, run or opened.
+# It crosses the hops like the search words: one percent-encoded token, decoded by parse_query.
+CLICK_TEXT_ACTION = "click-text"
+# Preset -> aliases, most specific first; the first alias found on screen wins. New aliases he spots are
+# one line here (he files them as feedback).
+TEXT_PRESETS = {
+    "click-skip-intro": (
+        "skip intro", "skip recap", "skip opening", "skip credits",
+        "пропустить заставку", "пропустить вступление", "пропустить интро", "пропустить опенинг",
+        "пропустить титры", "пропустить",
+    ),
+    "click-next-episode": (
+        "следующая серия", "следующий эпизод", "next episode", "следующая", "next",
+    ),
+    "click-continue-watching": (
+        "продолжить просмотр", "continue watching", "продолжить", "resume", "continue",
+    ),
+}
+OCR_LANGS = "eng+rus"
+OCR_MIN_CONF = 40
+OCR_MATCH = 0.8
+
+
+def norm_text(text):
+    """Case, ё/е, punctuation and spacing folded away, so screen words and typed words compare. Pure."""
+    text = unicodedata.normalize("NFKC", text).casefold().replace("ё", "е")
+    text = re.sub(r"[^\w\s]", " ", text)
+    return " ".join(text.split())
+
+
+def ocr_words(tsv):
+    """tesseract TSV -> lines of (normalized word, (left, top, width, height)). Pure."""
+    lines = {}
+    for row in tsv.splitlines()[1:]:
+        cols = row.split("\t")
+        if len(cols) < 12 or cols[0] != "5":
+            continue
+        word = norm_text(cols[11])
+        try:
+            conf = float(cols[10])
+        except ValueError:
+            continue
+        if not word or conf < OCR_MIN_CONF:
+            continue
+        box = tuple(int(v) for v in cols[6:10])
+        lines.setdefault(tuple(cols[1:5]), []).append((word, box))
+    return list(lines.values())
+
+
+def find_text(lines, wanted):
+    """The box around the best on-screen run of words matching `wanted`, or None. Pure.
+    A run of as many words as `wanted` has, same line, compared after norm_text; exact beats close."""
+    from difflib import SequenceMatcher
+
+    target = norm_text(wanted)
+    if not target:
+        return None
+    size = len(target.split())
+    best = None
+    for words in lines:
+        for i in range(len(words)):
+            for n in {size, size - 1, size + 1}:
+                if n < 1 or i + n > len(words):
+                    continue
+                run_ = words[i:i + n]
+                said = " ".join(w for w, _ in run_)
+                score = 1.0 if said == target else SequenceMatcher(None, said, target).ratio()
+                if score >= OCR_MATCH and (best is None or score > best[0]):
+                    left = min(b[0] for _, b in run_)
+                    top = min(b[1] for _, b in run_)
+                    right = max(b[0] + b[2] for _, b in run_)
+                    bottom = max(b[1] + b[3] for _, b in run_)
+                    best = (score, (left, top, right - left, bottom - top))
+    return best[1] if best else None
+
+
+def screen_lines():
+    """One frame of the TV, read up to three ways until a caller finds its words: one text block (psm 6
+    caught a dark-on-light button that sparse mode missed), sparse text (psm 11), and inverted sparse
+    (light text on dark players). About 0.2 s a read on the TV."""
+    from PIL import ImageGrab, ImageOps
+
+    shot = ImageGrab.grab(xdisplay=os.environ.get("DISPLAY", ":0")).convert("L")
+    path = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "minttv-ocr.png"
+    for frame, psm in ((shot, "6"), (shot, "11"), (ImageOps.invert(shot), "11")):
+        frame.save(path)
+        try:
+            out = subprocess.run(["tesseract", str(path), "-", "-l", OCR_LANGS, "--psm", psm, "tsv"],
+                                 check=True, capture_output=True, text=True, timeout=10).stdout
+        finally:
+            path.unlink(missing_ok=True)
+        yield ocr_words(out)
+
+
+def click_text(candidates):
+    """Click the first of `candidates` the screen shows; prints the 'result:' line. RuntimeError when none."""
+    for lines in screen_lines():
+        for wanted in candidates:
+            box = find_text(lines, wanted)
+            if box:
+                left, top, width, height = box
+                before = dict(kv.split("=", 1) for kv in run("xdotool", "getmouselocation", "--shell").split() if "=" in kv)
+                run("xdotool", "mousemove", str(left + width // 2), str(top + height // 2))
+                try:
+                    run("xdotool", "click", "1")
+                finally:
+                    if "X" in before and "Y" in before:
+                        run("xdotool", "mousemove", before["X"], before["Y"])
+                print(f'result: clicked "{wanted}".')
+                return 0
+    shown = " / ".join(candidates[:3])
+    # The PC relays only a 'result:' line to the phone; without it he would read "did not confirm".
+    print(f'result: not on the screen: "{shown}" - nothing clicked.')
+    raise RuntimeError(f'Not on the screen: "{shown}"')
+
+
 def main(action):
     os.environ["DISPLAY"] = ":0"
     os.environ["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
@@ -317,6 +438,10 @@ def main(action):
     name, _, token = action.partition(" ")
     if name in SEARCH_ACTIONS:
         return search(name, parse_query(token))
+    if name == CLICK_TEXT_ACTION:
+        return click_text((parse_query(token),))
+    if action in TEXT_PRESETS:
+        return click_text(TEXT_PRESETS[action])
     if action in {"play", "pause", "toggle-playback"}:
         if action != "toggle-playback" and youtube_app_active():
             return youtube_control(action)

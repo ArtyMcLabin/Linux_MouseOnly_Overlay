@@ -161,5 +161,62 @@ class ServeSession(unittest.TestCase):
         self.assertIsNone(tv.REQUEST_ID.fullmatch("1;ls"))
 
 
+def _tsv(*lines):
+    """A tesseract TSV with level-5 word rows: lines = [[(word, left, top, w, h), ...], ...]."""
+    rows = ["level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"]
+    for n, words in enumerate(lines, 1):
+        for i, (word, left, top, w, h) in enumerate(words, 1):
+            rows.append(f"5\t1\t1\t1\t{n}\t{i}\t{left}\t{top}\t{w}\t{h}\t91.5\t{word}")
+    return "\n".join(rows)
+
+
+class ClickTextTest(unittest.TestCase):
+    """Threads 9395a72d + e2bf8a93: one-frame OCR, click the words he typed or a preset's aliases."""
+
+    def test_norm_folds_case_yo_and_punctuation(self):
+        self.assertEqual(tv.norm_text("  Следующая СЕРИЯ! "), "следующая серия")
+        self.assertEqual(tv.norm_text("Ещё"), "еще")
+        self.assertEqual(tv.norm_text("Skip Intro >"), "skip intro")
+
+    def test_finds_a_phrase_on_one_line_and_boxes_it(self):
+        lines = tv.ocr_words(_tsv([("Episode", 10, 10, 80, 20), ("3", 95, 10, 10, 20)],
+                                  [("Следующая", 1500, 900, 120, 30), ("серия", 1630, 900, 70, 30)]))
+        self.assertEqual(tv.find_text(lines, "следующая серия"), (1500, 900, 200, 30))
+        self.assertIsNone(tv.find_text(lines, "пропустить заставку"))
+
+    def test_close_ocr_reading_still_matches(self):
+        lines = tv.ocr_words(_tsv([("Skip", 1700, 950, 50, 24), ("lntro", 1755, 950, 60, 24)]))
+        self.assertEqual(tv.find_text(lines, "skip intro"), (1700, 950, 115, 24))
+
+    def test_low_confidence_and_empty_words_are_ignored(self):
+        tsv = _tsv([("Resume", 100, 100, 90, 30)]).replace("91.5", "12")
+        self.assertIsNone(tv.find_text(tv.ocr_words(tsv), "resume"))
+
+    def test_presets_try_specific_aliases_first(self):
+        for name, aliases in tv.TEXT_PRESETS.items():
+            self.assertTrue(name.startswith("click-"))
+            lens = [len(a.split()) for a in aliases]
+            self.assertEqual(lens[0], max(lens), name)
+        self.assertIn("пропустить заставку", tv.TEXT_PRESETS["click-skip-intro"])
+        self.assertIn("продолжить просмотр", tv.TEXT_PRESETS["click-continue-watching"])
+
+    def test_main_routes_custom_text_and_presets(self):
+        seen = []
+        original = tv.click_text
+        tv.click_text = lambda c: seen.append(tuple(c)) or 0
+        try:
+            tv.main("click-text " + quote("Продолжить просмотр", safe=""))
+            tv.main("click-next-episode")
+        finally:
+            tv.click_text = original
+        self.assertEqual(seen[0], ("Продолжить просмотр",))
+        self.assertEqual(seen[1], tv.TEXT_PRESETS["click-next-episode"])
+
+    def test_typed_text_must_be_a_clean_token(self):
+        for bad in ("click-text rm -rf", "click-text ", "click-text a%ZZ"):
+            with self.assertRaises(RuntimeError):
+                tv.main(bad)
+
+
 if __name__ == "__main__":
     unittest.main()
